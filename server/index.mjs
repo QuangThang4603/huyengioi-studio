@@ -1,5 +1,8 @@
 import express from 'express';
+import { exec } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -21,8 +24,9 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-const isProd = process.env.NODE_ENV === 'production';
-const PORT = Number(process.env.PORT || 3000);
+const isProd = process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
+const shouldAutoOpen = process.argv.includes('--open') || process.env.AUTO_OPEN === '1';
+const BASE_PORT = Number(process.env.PORT || 4688);
 
 initSchema();
 seedDemoDataIfNeeded();
@@ -961,9 +965,71 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, () => {
-    console.log(`[HUYỀN GIỚI] Fullstack Server đang chạy tại http://localhost:${PORT}`);
-  });
+  function checkHostInUse(port, host) {
+    return new Promise((resolve) => {
+      const sock = new net.Socket();
+      sock.setTimeout(250);
+      sock.once('connect', () => {
+        sock.destroy();
+        resolve(true);
+      });
+      sock.once('timeout', () => {
+        sock.destroy();
+        resolve(false);
+      });
+      sock.once('error', () => {
+        sock.destroy();
+        resolve(false);
+      });
+      sock.connect(port, host);
+    });
+  }
+
+  async function isPortCompletelyFree(port) {
+    const [v4Used, v6Used] = await Promise.all([
+      checkHostInUse(port, '127.0.0.1'),
+      checkHostInUse(port, '::1')
+    ]);
+    return !v4Used && !v6Used;
+  }
+
+  async function listenWithFallback(port, maxTries = 15) {
+    const free = await isPortCompletelyFree(port);
+    if (!free && maxTries > 0) {
+      console.log(`[HUYỀN GIỚI] Cổng ${port} đang có ứng dụng khác chạy, tự động chuyển sang cổng ${port + 1}...`);
+      return listenWithFallback(port + 1, maxTries - 1);
+    }
+
+    const httpServer = http.createServer(app);
+    httpServer.on('error', (err) => {
+      if (err.code === 'EADDRINUSE' && maxTries > 0) {
+        console.log(`[HUYỀN GIỚI] Cổng ${port} đang bận, tự động chuyển sang cổng ${port + 1}...`);
+        listenWithFallback(port + 1, maxTries - 1);
+      } else {
+        console.error('[HUYỀN GIỚI] Lỗi khởi động máy chủ:', err.message);
+        process.exit(1);
+      }
+    });
+
+    httpServer.listen(port, () => {
+      const url = `http://localhost:${port}`;
+      console.log('==========================================================');
+      console.log(`  [HUYỀN GIỚI] Web đã sẵn sàng tại: ${url}`);
+      console.log('  Giữ cửa sổ này mở trong lúc sử dụng. Nhấn Ctrl+C để tắt.');
+      console.log('==========================================================');
+      if (shouldAutoOpen) {
+        if (process.platform === 'win32') {
+          exec(`cmd /c start "" "${url}"`);
+        } else if (process.platform === 'darwin') {
+          exec(`open "${url}"`);
+        } else {
+          exec(`xdg-open "${url}"`);
+        }
+      }
+    });
+  }
+
+  await listenWithFallback(BASE_PORT);
 }
 
 startServer();

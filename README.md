@@ -15,15 +15,19 @@ Nền tảng Fullstack sáng tác **Tiểu thuyết Huyền Huyễn** & **Truy�
 4. **Xưởng Phân Cảnh Truyện Tranh Manhua / Webtoon**:
    - Tự động chuyển thể chương chữ sang kịch bản khung tranh (`Wide`, `Close-up`, `Tall Webtoon`, `Splash`), góc máy, bóng thoại, từ tượng thanh thư pháp, minh họa Thủy Mặc Kim Sắc và AI Image Prompt.
 
-## Cách chạy dự án
+## Cách chạy dự án (1 chạm)
 
+### Cách 1: Bấm đúp chạy luôn (Khuyên dùng trên Windows)
+Mở thư mục `D:\huyengioi-studio` và nhấp đúp vào file **`CHAY_NGAY.bat`**. Máy chủ sẽ tự chọn cổng trống (mặc định **4688**) và tự bật trình duyệt lên địa chỉ **http://localhost:4688**.
+
+### Cách 2: Chạy bằng dòng lệnh
 ```powershell
 cd D:\huyengioi-studio
 npm.cmd install
-npm.cmd run dev
+npm.cmd run open
 ```
 
-Mở trình duyệt tại: **http://localhost:3000**
+Mở trình duyệt tại: **http://localhost:4688**
 
 - Có sẵn nút **Vào Xưởng Nhanh (Tài khoản Demo 1 chạm)** với thế giới mẫu *Thái Hư Kiếm Vực*, hoặc bạn có thể **Đăng ký tài khoản mới** (lưu trữ đầy đủ trong SQLite tại `data/huyengioi.sqlite`).
 - Để kích hoạt **Gemini Live AI**, bấm nút **Cấu hình Gemini Key** trên thanh công cụ và dán `GEMINI_API_KEY` (lưu bảo mật phía Server), hoặc đặt biến môi trường `GEMINI_API_KEY=...` khi khởi chạy.

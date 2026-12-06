@@ -6,8 +6,9 @@
   "description": "Nền tảng Fullstack sáng tác Tiểu thuyết Huyền Huyễn & Truyện tranh Manhua tích hợp AI 2 chiều, lấy cảm hứng từ Loreveil.",
   "scripts": {
     "dev": "node server/index.mjs",
+    "open": "node server/index.mjs --open",
     "build": "vite build",
-    "start": "NODE_ENV=production node server/index.mjs"
+    "start": "node server/index.mjs --prod"
   },
   "dependencies": {
     "express": "^4.21.2",

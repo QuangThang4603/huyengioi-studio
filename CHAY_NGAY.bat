@@ -14,8 +14,8 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b 1
 )
 
-if not exist "node_modules\" (
-    echo [1/2] Dang cai dat thu vien lan dau, vui long doi giay lat...
+if not exist "node_modules\vite\dist\node\index.js" (
+    echo [1/2] Dang cai dat day du thu vien, vui long doi giay lat...
     call npm.cmd install
     if %ERRORLEVEL% NEQ 0 (
         echo [LOI] Khong the cai dat thu vien npm!

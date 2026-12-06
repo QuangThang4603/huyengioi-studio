@@ -10,12 +10,14 @@ import {
   LogOut,
   PlusCircle,
   Globe,
-  User
+  User,
+  BookMarked
 } from 'lucide-react';
 import { apiFetch } from './lib/api';
 import { LandingView, PublicWorldReader } from './components/LandingAndPublic';
 import { IdeaStudioTab } from './components/IdeaStudioTab';
 import { ChapterEditorTab, LoreAndRealmTab, ManhuaStoryboardTab } from './components/StudioTabs';
+import { PublishAndIntroTab } from './components/PublishAndIntroTab';
 
 export default function App() {
   const [theme, setTheme] = useState('dark');
@@ -244,11 +246,11 @@ export default function App() {
               className="btn btn-ghost btn-sm"
               onClick={() => {
                 setPublicSlug(worldDetail?.world?.slug || 'thai-hu-kiem-vuc');
-                setPublicInitialTab('read');
+                setPublicInitialTab('intro');
                 setRoute('public-world');
               }}
             >
-              <Globe size={14} /> Kệ Đọc &amp; Wiki
+              <Globe size={14} /> Kệ Đọc &amp; Nghe Truyện
             </button>
 
             {user ? (
@@ -337,11 +339,18 @@ export default function App() {
                   </span>
                   <h1 style={{ fontSize: '2.1rem' }}>{worldDetail.world.title}</h1>
                 </div>
-                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
                   <span className="badge badge-gold">{worldDetail.tiers.length} Bậc cảnh giới</span>
                   <span className="badge">{worldDetail.lores.length} Mục Lore</span>
                   <span className="badge">{worldDetail.chapters.length} Chương chữ</span>
                   <span className="badge">{worldDetail.panels.length} Khung Manhua</span>
+                  <button
+                    type="button"
+                    className="btn btn-gold btn-sm"
+                    onClick={() => setStudioTab('publish')}
+                  >
+                    <BookMarked size={14} /> Giới Thiệu &amp; Xuất Bản
+                  </button>
                 </div>
               </div>
 
@@ -370,6 +379,12 @@ export default function App() {
                   onClick={() => setStudioTab('manhua')}
                 >
                   <Film size={16} /> Xưởng Phân Cảnh Manhua ({worldDetail.panels.length})
+                </button>
+                <button
+                  className={`studio-tab ${studioTab === 'publish' ? 'active' : ''}`}
+                  onClick={() => setStudioTab('publish')}
+                >
+                  <BookMarked size={16} /> Giới Thiệu Bộ Truyện &amp; Xuất Bản
                 </button>
               </div>
 
@@ -411,6 +426,22 @@ export default function App() {
                   chapters={worldDetail.chapters}
                   panels={worldDetail.panels}
                   onRefreshWorld={() => loadSingleWorld(worldDetail.world.id)}
+                  notify={notify}
+                />
+              )}
+
+              {studioTab === 'publish' && (
+                <PublishAndIntroTab
+                  world={worldDetail.world}
+                  chapters={worldDetail.chapters}
+                  tiers={worldDetail.tiers}
+                  authorName={user?.displayName || ''}
+                  onRefreshWorld={() => loadSingleWorld(worldDetail.world.id)}
+                  onOpenPublicPreview={(slug) => {
+                    setPublicSlug(slug);
+                    setPublicInitialTab('intro');
+                    setRoute('public-world');
+                  }}
                   notify={notify}
                 />
               )}

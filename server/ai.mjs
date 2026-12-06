@@ -1,6 +1,9 @@
 // Server-side AI Orchestrator for HUYỀN GIỚI
 // Supports live Google Gemini REST API (server env or user-stored key)
 // with seamless fallback to a context-aware Xuanhuan Procedural & Rule-Check Engine.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
 
 async function callGeminiJson({ apiKey, model = 'gemini-2.5-flash', systemInstruction, userPrompt }) {
   const effectiveKey = (apiKey || process.env.GEMINI_API_KEY || '').trim();
@@ -579,3 +582,408 @@ Trả về JSON:
 
   return { engineUsed: 'builtin-xuanhuan', panels };
 }
+
+// 6. GENERATE CAPTIVATING BOOK INTRODUCTION / VĂN ÁN BỘ TRUYỆN
+export async function generateBookIntroduction({ apiKey, model, worldContext = {}, chapters = [] }) {
+  const { world = {}, tiers = [], lores = [] } = worldContext;
+  const chSummary = chapters
+    .slice(0, 5)
+    .map((c) => `Chương ${c.chapter_number} (${c.title}): ${c.summary || c.content?.slice(0, 180) || ''}`)
+    .join('\n');
+
+  const systemInstruction = `Bạn là Tổng Biên Tập Tiểu Thuyết Huyền Huyễn hàng đầu (phong cách Qidian / Loreveil).
+Hãy viết một bản Giới Thiệu Bộ Truyện (Văn Án) thật cuốn hút, giàu khí phách cổ phong, khơi gợi tò mò cực mạnh cho độc giả ngay từ 3 dòng đầu.
+Trả về JSON:
+{
+  "subtitle": "Câu khẩu hiệu ngắn 8-14 chữ cực đắt giá",
+  "introBlurb": "Bài văn án 3-4 đoạn (có câu mở đầu chấn động, nghịch cảnh nhân vật chính, cơ duyên nghịch thiên và một câu tuyên ngôn kết đầy bá khí)",
+  "protagonistHook": "Tóm tắt điểm cuốn hút nhất của nhân vật chính & bàn tay vàng (1-2 câu)",
+  "suggestedTags": "Đông Phương Huyền Huyễn,Kiếm Đạo,Phàm Nhân Nghịch Thiên,Cổ Phong,Manhua",
+  "authorNote": "Lời nhắn của tác giả / cam kết mạch truyện nhất quán Lore"
+}`;
+
+  const userPrompt = `Thông tin thế giới:\n${formatWorldContext(worldContext)}\nCác chương đầu:\n${chSummary || 'Đang khởi thảo'}`;
+
+  try {
+    const aiRes = await callGeminiJson({ apiKey, model, systemInstruction, userPrompt });
+    if (aiRes && aiRes.introBlurb) {
+      return { engineUsed: 'gemini', ...aiRes };
+    }
+  } catch (err) {
+    console.warn('[AI Fallback - generateBookIntroduction]:', err.message);
+  }
+
+  const mainChar = lores.find((l) => l.category === 'character')?.name || 'Thiếu niên vô danh';
+  const mainCharDesc =
+    lores.find((l) => l.category === 'character')?.summary || 'mang huyết mạch bị phong ấn nơi sơn môn lạnh lẽo';
+  const artifact = lores.find((l) => l.category === 'artifact')?.name || 'Cổ Bảo Thái Sơ';
+  const sect = lores.find((l) => l.category === 'sect')?.name || 'cổ tông Nam Hoang';
+  const realmSpan =
+    tiers.length >= 2 ? `từ ${tiers[0].name} bước lên đỉnh ${tiers[tiers.length - 1].name}` : 'từ phàm trần bước lên Cửu Thiên';
+
+  return {
+    engineUsed: 'builtin-xuanhuan',
+    subtitle: world.subtitle || 'Vạn cổ tàn thiên, nhất kiếm khai sinh tử',
+    introBlurb: `【VĂN ÁN GIỚI THIỆU】
+Thiên địa bất nhân, lấy vạn vật làm quân cờ trên bàn tiệc trường sinh.
+Giữa thời đại linh cơ khô cạn tại ${sect}, ${mainChar} — ${mainCharDesc.charAt(0).toLowerCase() + mainCharDesc.slice(1)} — vốn chỉ là một kẻ đứng ngoài rìa đại thế, bị vạn người khinh rẻ.
+
+Thế nhưng vào khoảnh khắc màn đêm buông xuống nơi cấm địa, tiếng ngân vang từ ${artifact} đã xé toạc vận mệnh tưởng chừng an bài sẵn!
+Mỗi bước tu hành ${realmSpan} đều là một lần đối đầu trực diện với thiên quy khắc nghiệt và những âm mưu chôn vùi hàng vạn năm.
+
+Kẻ khác cầu thiên đạo ban ân, hắn mượn sát kiếp mài sắc đạo tâm!
+"Nếu trời cao đã khóa chặt đường lên Thượng Giới... vậy hôm nay ta tự chém ra một con đường của riêng mình!"`,
+    protagonistHook: `${mainChar} (Ẩn nhẫn, quyết đoán, trọng ân oán) × ${artifact} (Cơ duyên thượng cổ gắn liền nhân quả vạn năm)`,
+    suggestedTags: `${world.subgenre || 'Đông Phương Huyền Huyễn'},Kiếm Đạo,Phàm Nhân Nghịch Thiên,Thiết Lập Chặt Chẽ,Manhua`,
+    authorNote:
+      'Truyện được xây dựng hệ thống Lore & Thang Cảnh Giới nhất quán nghiêm ngặt, tích hợp bản truyện tranh Manhua và giọng đọc kể chuyện từng chương.'
+  };
+}
+
+const ART_PRESET_PROMPTS = {
+  'manhua-cel':
+    'ultra-detailed full-color Chinese Xuanhuan Manhua webtoon keyframe, intricate golden silk embroidery, razor-sharp cel-shaded lineart, luminous spiritual qi particles, dramatic volumetric rim lighting, expressive eyes, 8k masterpiece',
+  'ink-wash-gold':
+    'masterpiece traditional Oriental ink-wash sumi-e and antique gold leaf illustration, fine hair-thin brushwork, swirling calligraphy mist, craggy xianxia mountain pavilions, museum grade detail',
+  'cinematic-cg':
+    'epic Xianxia 3D CG movie still, Unreal Engine 5 quality lighting, intricate jade and bronze armor ornaments, realistic fabric physics, glowing array runes, depth of field',
+  'dark-crimson':
+    'dark fantasy Xuanhuan comic art, intense chiaroscuro lighting, obsidian blades, glowing crimson blood-qi and lightning arcs, hyper-detailed textures'
+};
+
+function escapeXml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildUltraDetailedManhuaSvg({ panel, world = {}, artPreset = 'manhua-cel' }) {
+  const paletteMap = {
+    'ink-gold': { sky1: '#0b0a09', sky2: '#1f1910', sky3: '#3b2c17', pri: '#e6c473', sec: '#fff1c2', dark: '#0e0c0a', robe: '#1a232e' },
+    'crimson-tribulation': { sky1: '#110608', sky2: '#2c0d12', sky3: '#52161f', pri: '#f25c5c', sec: '#ffc4b0', dark: '#0d0607', robe: '#241216' },
+    'jade-immortal': { sky1: '#07120f', sky2: '#112922', sky3: '#1d463a', pri: '#68d8a8', sec: '#d4ffee', dark: '#07100d', robe: '#142924' },
+    'abyss-purple': { sky1: '#0b0816', sky2: '#1f1538', sky3: '#372363', pri: '#b48ef7', sec: '#efe3ff', dark: '#090712', robe: '#1b1630' },
+    'frost-azure': { sky1: '#071019', sky2: '#10253a', sky3: '#1b3f60', pri: '#74c0f0', sec: '#dcf3ff', dark: '#070d14', robe: '#142433' }
+  };
+  const c = paletteMap[panel.mood_palette] || paletteMap['ink-gold'];
+  const isTall = panel.layout_type === 'tall';
+  const W = isTall ? 800 : 1200;
+  const H = isTall ? 1120 : 720;
+  const cx = Math.round(W * 0.52);
+  const cy = Math.round(H * 0.44);
+
+  // Deterministic pseudo-random stars & qi particles
+  const seedStr = `${panel.id || ''}${panel.scene_description || ''}${artPreset}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) {
+    hash ^= seedStr.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const rand = () => {
+    hash = Math.imul(hash ^ (hash >>> 15), 2246822507);
+    hash = Math.imul(hash ^ (hash >>> 13), 3266489909);
+    return ((hash ^= hash >>> 16) >>> 0) / 4294967296;
+  };
+
+  let particlesSvg = '';
+  for (let i = 0; i < 48; i++) {
+    const px = Math.round(rand() * W);
+    const py = Math.round(rand() * H * 0.85);
+    const r = (0.8 + rand() * 2.8).toFixed(1);
+    const op = (0.25 + rand() * 0.7).toFixed(2);
+    particlesSvg += `<circle cx="${px}" cy="${py}" r="${r}" fill="${i % 3 === 0 ? c.sec : c.pri}" opacity="${op}" />`;
+  }
+
+  let speedLinesSvg = '';
+  for (let i = 0; i < 18; i++) {
+    const angle = (i / 18) * Math.PI * 2;
+    const r1 = 150 + rand() * 90;
+    const r2 = Math.max(W, H);
+    const x1 = Math.round(cx + Math.cos(angle) * r1);
+    const y1 = Math.round(cy + Math.sin(angle) * r1);
+    const x2 = Math.round(cx + Math.cos(angle) * r2);
+    const y2 = Math.round(cy + Math.sin(angle) * r2);
+    speedLinesSvg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c.pri}" stroke-width="${(0.6 + rand() * 1.6).toFixed(1)}" opacity="${(0.08 + rand() * 0.18).toFixed(2)}" />`;
+  }
+
+  // Intricate Eight-Trigram / Cultivation Array behind scene
+  let runeSpokes = '';
+  for (let i = 0; i < 12; i++) {
+    const deg = i * 30;
+    runeSpokes += `<g transform="rotate(${deg} ${cx} ${cy})">
+      <line x1="${cx}" y1="${cy - 165}" x2="${cx}" y2="${cy - 138}" stroke="${c.pri}" stroke-width="2" opacity="0.55" />
+      <circle cx="${cx}" cy="${cy - 175}" r="3.5" fill="${c.sec}" opacity="0.7" />
+    </g>`;
+  }
+
+  const isCloseup = panel.layout_type === 'closeup';
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+  <defs>
+    <linearGradient id="bgSky" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="${c.sky1}" />
+      <stop offset="52%" stop-color="${c.sky2}" />
+      <stop offset="100%" stop-color="${c.sky3}" />
+    </linearGradient>
+    <radialGradient id="qiCore" cx="52%" cy="44%" r="48%">
+      <stop offset="0%" stop-color="${c.sec}" stop-opacity="0.45" />
+      <stop offset="40%" stop-color="${c.pri}" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="${c.sky1}" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="bladeGlow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${c.sec}" />
+      <stop offset="50%" stop-color="${c.pri}" />
+      <stop offset="100%" stop-color="#6b5222" />
+    </linearGradient>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="6" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Sky & Volumetric Qi Aura -->
+  <rect width="${W}" height="${H}" fill="url(#bgSky)" />
+  <rect width="${W}" height="${H}" fill="url(#qiCore)" />
+  ${speedLinesSvg}
+  ${particlesSvg}
+
+  <!-- Ancient Xianxia Formation Array (Trận Pháp Thái Cổ) -->
+  <g opacity="0.68">
+    <circle cx="${cx}" cy="${cy}" r="185" fill="none" stroke="${c.pri}" stroke-width="1.6" stroke-dasharray="10 6" />
+    <circle cx="${cx}" cy="${cy}" r="158" fill="none" stroke="${c.sec}" stroke-width="1" opacity="0.6" />
+    <polygon points="${cx},${cy - 152} ${cx + 132},${cy + 76} ${cx - 132},${cy + 76}" fill="none" stroke="${c.pri}" stroke-width="1.2" opacity="0.45" />
+    <polygon points="${cx},${cy + 152} ${cx + 132},${cy - 76} ${cx - 132},${cy - 76}" fill="none" stroke="${c.pri}" stroke-width="1.2" opacity="0.45" />
+    ${runeSpokes}
+  </g>
+
+  <!-- Distant Pagoda & Layered Xianxia Peaks -->
+  <path d="M0 ${Math.round(H * 0.78)} L${Math.round(W * 0.14)} ${Math.round(H * 0.52)} L${Math.round(W * 0.27)} ${Math.round(H * 0.68)} L${Math.round(W * 0.41)} ${Math.round(H * 0.47)} L${Math.round(W * 0.58)} ${Math.round(H * 0.66)} L${Math.round(W * 0.76)} ${Math.round(H * 0.42)} L${Math.round(W * 0.91)} ${Math.round(H * 0.62)} L${W} ${Math.round(H * 0.54)} L${W} ${H} L0 ${H} Z" fill="${c.dark}" opacity="0.65" stroke="${c.pri}" stroke-opacity="0.24" />
+
+  <!-- Sect Pagoda Silhouette on Peak -->
+  <g transform="translate(${Math.round(W * 0.76)}, ${Math.round(H * 0.42)})" fill="${c.dark}" stroke="${c.pri}" stroke-width="1.1">
+    <polygon points="-34,0 34,0 22,-14 -22,-14" />
+    <polygon points="-26,-16 26,-16 16,-30 -16,-30" />
+    <polygon points="-18,-32 18,-32 0,-52" />
+    <line x1="0" y1="-52" x2="0" y2="-68" stroke="${c.sec}" stroke-width="1.5" />
+  </g>
+
+  <!-- Swirling Ink Mist Layer -->
+  <ellipse cx="${Math.round(W * 0.3)}" cy="${Math.round(H * 0.76)}" rx="${Math.round(W * 0.42)}" ry="58" fill="${c.sky2}" opacity="0.62" />
+  <ellipse cx="${Math.round(W * 0.75)}" cy="${Math.round(H * 0.82)}" rx="${Math.round(W * 0.38)}" ry="64" fill="${c.sky1}" opacity="0.72" />
+
+  ${
+    isCloseup
+      ? `
+  <!-- Extreme Close-up Dramatic Cultivator Eyes & Sword Reflection -->
+  <g>
+    <rect x="0" y="${Math.round(H * 0.26)}" width="${W}" height="${Math.round(H * 0.44)}" fill="#070606" opacity="0.84" />
+    <line x1="0" y1="${Math.round(H * 0.26)}" x2="${W}" y2="${Math.round(H * 0.26)}" stroke="${c.pri}" stroke-width="3" filter="url(#softGlow)" />
+    <line x1="0" y1="${Math.round(H * 0.70)}" x2="${W}" y2="${Math.round(H * 0.70)}" stroke="${c.pri}" stroke-width="3" filter="url(#softGlow)" />
+    <!-- Flowing hair locks across foreground -->
+    <path d="M${Math.round(W * 0.12)} ${Math.round(H * 0.26)} Q${Math.round(W * 0.28)} ${Math.round(H * 0.52)} ${Math.round(W * 0.18)} ${Math.round(H * 0.70)}" stroke="#161412" stroke-width="18" fill="none" />
+    <path d="M${Math.round(W * 0.82)} ${Math.round(H * 0.26)} Q${Math.round(W * 0.70)} ${Math.round(H * 0.48)} ${Math.round(W * 0.88)} ${Math.round(H * 0.70)}" stroke="#161412" stroke-width="22" fill="none" />
+    <!-- Sharp Manhua Brow & Glowing Pupil -->
+    <path d="M${Math.round(W * 0.33)} ${Math.round(H * 0.42)} Q${Math.round(W * 0.48)} ${Math.round(H * 0.36)} ${Math.round(W * 0.65)} ${Math.round(H * 0.44)}" stroke="${c.sec}" stroke-width="5" fill="none" />
+    <path d="M${Math.round(W * 0.36)} ${Math.round(H * 0.49)} Q${Math.round(W * 0.50)} ${Math.round(H * 0.41)} ${Math.round(W * 0.64)} ${Math.round(H * 0.49)} Q${Math.round(W * 0.50)} ${Math.round(H * 0.56)} ${Math.round(W * 0.36)} ${Math.round(H * 0.49)} Z" fill="#181410" stroke="${c.pri}" stroke-width="3" />
+    <circle cx="${Math.round(W * 0.50)}" cy="${Math.round(H * 0.485)}" r="26" fill="${c.pri}" opacity="0.88" filter="url(#softGlow)" />
+    <circle cx="${Math.round(W * 0.50)}" cy="${Math.round(H * 0.485)}" r="11" fill="#090807" />
+    <circle cx="${Math.round(W * 0.49)}" cy="${Math.round(H * 0.472)}" r="5" fill="#ffffff" />
+    <!-- Sword Rune Mark between Brows -->
+    <polygon points="${Math.round(W * 0.26)},${Math.round(H * 0.44)} ${Math.round(W * 0.272)},${Math.round(H * 0.49)} ${Math.round(W * 0.26)},${Math.round(H * 0.54)} ${Math.round(W * 0.248)},${Math.round(H * 0.49)}" fill="${c.sec}" filter="url(#softGlow)" />
+  </g>`
+      : `
+  <!-- Foreground Craggy Cliff & Detailed Xianxia Swordsman -->
+  <polygon points="0,${H} 0,${Math.round(H * 0.78)} ${Math.round(W * 0.34)},${Math.round(H * 0.69)} ${Math.round(W * 0.56)},${Math.round(H * 0.80)} ${Math.round(W * 0.74)},${H}" fill="#090807" stroke="${c.pri}" stroke-opacity="0.35" />
+
+  <!-- Detailed Cultivator Figure with Flowing Hanfu Robes, Hair Crown & Glowing Ancient Sword -->
+  <g transform="translate(${Math.round(W * 0.39)}, ${Math.round(H * 0.52)})">
+    <!-- Wind-blown outer cloak & silk sash -->
+    <path d="M-18 -22 Q-95 15 -148 78 Q-78 68 -24 98 L36 105 Q78 52 112 28 Q52 12 20 -22 Z" fill="${c.robe}" stroke="${c.pri}" stroke-width="2" />
+    <path d="M-8 8 Q-78 44 -135 52" stroke="${c.pri}" stroke-width="3" fill="none" opacity="0.85" />
+    <!-- Inner layered collar & waist belt -->
+    <path d="M-20 -26 L0 12 L20 -26 L28 96 L-28 96 Z" fill="#12151c" stroke="${c.sec}" stroke-width="1.4" />
+    <rect x="-22" y="16" width="44" height="9" rx="3" fill="${c.pri}" />
+    <!-- Head, topknot crown & fluttering hair ribbons -->
+    <circle cx="0" cy="-46" r="16" fill="#eedcc5" />
+    <path d="M-17 -48 Q0 -68 18 -46 Q16 -32 12 -28 L-14 -28 Z" fill="#111010" />
+    <rect x="-6" y="-68" width="12" height="9" rx="2" fill="${c.pri}" />
+    <path d="M8 -64 Q74 -82 136 -54" stroke="#141210" stroke-width="7" fill="none" />
+    <path d="M8 -64 Q82 -72 148 -38" stroke="${c.pri}" stroke-width="2" fill="none" />
+    <!-- Levitating Spirit Swords / Slashing Sword Qi Arc -->
+    <g transform="translate(52, -26) rotate(-28)" filter="url(#softGlow)">
+      <polygon points="-5,-125 5,-125 3,45 -3,45" fill="url(#bladeGlow)" />
+      <polygon points="-5,-125 5,-125 0,-148" fill="#ffffff" />
+      <polygon points="-22,45 22,45 14,54 -14,54" fill="${c.pri}" />
+      <rect x="-3.5" y="54" width="7" height="24" fill="#4a3518" />
+    </g>
+  </g>
+
+  <!-- Sweeping Golden/Elemental Sword Qi Crescent Across Panel -->
+  <path d="M${Math.round(W * 0.08)} ${Math.round(H * 0.84)} Q${Math.round(W * 0.48)} ${Math.round(H * 0.18)} ${Math.round(W * 0.94)} ${Math.round(H * 0.14)}" fill="none" stroke="${c.sec}" stroke-width="5" filter="url(#softGlow)" />
+  <path d="M${Math.round(W * 0.14)} ${Math.round(H * 0.89)} Q${Math.round(W * 0.54)} ${Math.round(H * 0.28)} ${Math.round(W * 0.96)} ${Math.round(H * 0.24)}" fill="none" stroke="${c.pri}" stroke-width="2" stroke-dasharray="14 8" />`
+  }
+
+  <!-- Subtle Manhua Frame Border & Seal Stamp -->
+  <rect x="10" y="10" width="${W - 20}" height="${H - 20}" fill="none" stroke="${c.pri}" stroke-opacity="0.35" stroke-width="1.5" />
+  <g transform="translate(${W - 58}, ${H - 58})">
+    <rect width="38" height="38" rx="4" fill="#8b1e1e" opacity="0.88" stroke="${c.pri}" stroke-width="1" />
+    <text x="19" y="25" text-anchor="middle" fill="#f7ead0" font-family="serif" font-size="16" font-weight="bold">玄界</text>
+  </g>
+</svg>`;
+}
+
+export function buildBookCoverSvg({ world = {}, authorName = 'Tác giả Huyền Giới' }) {
+  const title = escapeXml(world.title || 'Thái Hư Kiếm Vực');
+  const subtitle = escapeXml(world.subtitle || 'Vạn cổ tàn kiếm, nhất niệm trảm thiên môn');
+  const subgenre = escapeXml(world.subgenre || 'Đông Phương Huyền Huyễn');
+  const author = escapeXml(authorName);
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1120" width="800" height="1120">
+  <defs>
+    <linearGradient id="covBg" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#0d0c0a" />
+      <stop offset="50%" stop-color="#1e1810" />
+      <stop offset="100%" stop-color="#0f0d0b" />
+    </linearGradient>
+    <radialGradient id="covMoon" cx="50%" cy="38%" r="42%">
+      <stop offset="0%" stop-color="#fff0c4" stop-opacity="0.55" />
+      <stop offset="45%" stop-color="#d2b065" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#0d0c0a" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="800" height="1120" fill="url(#covBg)" />
+  <rect width="800" height="1120" fill="url(#covMoon)" />
+
+  <!-- Ornate Gold Double Frame -->
+  <rect x="26" y="26" width="748" height="1068" fill="none" stroke="#d2b065" stroke-width="2.5" opacity="0.78" />
+  <rect x="38" y="38" width="724" height="1044" fill="none" stroke="#d2b065" stroke-width="1" opacity="0.4" />
+
+  <!-- Celestial Formation & Ancient Sword Centerpiece -->
+  <circle cx="400" cy="430" r="190" fill="none" stroke="#d2b065" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.65" />
+  <circle cx="400" cy="430" r="145" fill="none" stroke="#f5dfa3" stroke-width="1" opacity="0.45" />
+  <circle cx="400" cy="430" r="76" fill="#f7e7be" opacity="0.88" />
+
+  <!-- Towering Sword Peaks -->
+  <polygon points="38,880 185,590 310,745 435,520 570,735 690,575 762,720 762,1082 38,1082" fill="#13110e" stroke="#d2b065" stroke-opacity="0.35" />
+  <polygon points="38,940 245,695 400,835 565,675 762,890 762,1082 38,1082" fill="#0b0a08" />
+
+  <!-- Central Levitating Divine Sword -->
+  <g transform="translate(400, 425)">
+    <polygon points="-7,-210 7,-210 4,95 -4,95" fill="#f3d894" />
+    <polygon points="-7,-210 7,-210 0,-245" fill="#ffffff" />
+    <polygon points="-38,95 38,95 24,110 -24,110" fill="#d2b065" />
+    <rect x="-5" y="110" width="10" height="42" fill="#6e5120" />
+    <circle cx="0" cy="158" r="9" fill="#d2b065" />
+  </g>
+
+  <!-- Subgenre Top Pill -->
+  <text x="400" y="108" text-anchor="middle" fill="#d2b065" font-family="Georgia, serif" font-size="22" letter-spacing="6">${subgenre.toUpperCase()}</text>
+
+  <!-- Book Title & Subtitle -->
+  <rect x="70" y="760" width="660" height="230" rx="8" fill="#0d0c0a" fill-opacity="0.82" stroke="#d2b065" stroke-opacity="0.45" />
+  <text x="400" y="845" text-anchor="middle" fill="#f6efe0" font-family="Georgia, serif" font-size="52" font-weight="bold">${title.slice(0, 24)}</text>
+  <line x1="230" y1="874" x2="570" y2="874" stroke="#d2b065" stroke-width="1.8" />
+  <text x="400" y="914" text-anchor="middle" fill="#d2b065" font-family="Georgia, serif" font-style="italic" font-size="23">${subtitle.slice(0, 48)}</text>
+  <text x="400" y="964" text-anchor="middle" fill="#bfb5a2" font-family="sans-serif" font-size="20">Tác giả: ${author}</text>
+
+  <!-- Bottom Seal -->
+  <text x="400" y="1050" text-anchor="middle" fill="#8b7d65" font-family="Georgia, serif" font-size="16" letter-spacing="5">HUYỀN GIỚI XUẤT BẢN</text>
+</svg>`;
+}
+
+// 7. RENDER DETAILED MANHUA PANEL IMAGE (Live AI Image API -> Cached Local File -> Ultra-Detailed SVG Fallback)
+export async function renderDetailedPanelImage({
+  apiKey,
+  panel,
+  worldContext = {},
+  artPreset = 'manhua-cel',
+  uploadsDir
+}) {
+  const { world = {}, lores = [] } = worldContext;
+  const charVisuals = lores
+    .filter((l) => l.category === 'character' || l.category === 'artifact')
+    .slice(0, 3)
+    .map((l) => `${l.name}: ${l.details || l.summary}`)
+    .join('; ');
+
+  const presetStyle = ART_PRESET_PROMPTS[artPreset] || ART_PRESET_PROMPTS['manhua-cel'];
+  const fullPrompt = `${presetStyle}. Camera: ${panel.camera_angle || 'cinematic shot'}. Scene: ${
+    panel.scene_description || ''
+  }. Lore visuals: ${charVisuals || world.art_style || 'oriental xuanhuan cultivator'}. No speech bubbles, clean detailed artwork.`;
+
+  const isTall = panel.layout_type === 'tall';
+  const width = isTall ? 768 : 1024;
+  const height = isTall ? 1024 : 576;
+  const fileStem = `panel_${panel.id || crypto.randomBytes(4).toString('hex')}_${Date.now()}`;
+
+  // 1) Try Gemini Imagen 3 API if user configured an API key
+  const effectiveKey = (apiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (effectiveKey) {
+    try {
+      const imagenUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(effectiveKey)}`;
+      const imgRes = await fetch(imagenUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instances: [{ prompt: fullPrompt.slice(0, 900) }],
+          parameters: {
+            sampleCount: 1,
+            aspectRatio: isTall ? '3:4' : '16:9'
+          }
+        })
+      });
+      if (imgRes.ok) {
+        const imgJson = await imgRes.json();
+        const b64 = imgJson?.predictions?.[0]?.bytesBase64Encoded;
+        if (b64) {
+          const fileName = `${fileStem}.png`;
+          fs.writeFileSync(path.join(uploadsDir, fileName), Buffer.from(b64, 'base64'));
+          return { imageUrl: `/uploads/${fileName}`, imagePrompt: fullPrompt, source: 'gemini-imagen' };
+        }
+      }
+    } catch (err) {
+      console.warn('[Imagen Fallback]:', err.message);
+    }
+  }
+
+  // 2) Try Free AI Illustration Generator (Pollinations Flux) and cache locally on disk
+  try {
+    const seed = Math.floor(Math.random() * 999999);
+    const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+      fullPrompt.slice(0, 550)
+    )}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=flux`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 14000);
+    const pollRes = await fetch(pollUrl, { signal: controller.signal });
+    clearTimeout(timer);
+
+    const ctype = pollRes.headers.get('content-type') || '';
+    if (pollRes.ok && ctype.startsWith('image/')) {
+      const arrBuf = await pollRes.arrayBuffer();
+      const buf = Buffer.from(arrBuf);
+      if (buf.length > 4000) {
+        const ext = ctype.includes('png') ? 'png' : 'jpg';
+        const fileName = `${fileStem}.${ext}`;
+        fs.writeFileSync(path.join(uploadsDir, fileName), buf);
+        return { imageUrl: `/uploads/${fileName}`, imagePrompt: fullPrompt, source: 'flux-ai' };
+      }
+    }
+  } catch (err) {
+    console.warn('[Pollinations Fallback -> Detailed SVG]:', err.message);
+  }
+
+  // 3) Guaranteed High-Detail Multi-Layer Oriental Xuanhuan SVG Artwork saved locally
+  const svgContent = buildUltraDetailedManhuaSvg({ panel, world, artPreset });
+  const svgFile = `${fileStem}.svg`;
+  fs.writeFileSync(path.join(uploadsDir, svgFile), svgContent, 'utf-8');
+  return { imageUrl: `/uploads/${svgFile}`, imagePrompt: fullPrompt, source: 'detailed-xuanhuan-svg' };
+}
+

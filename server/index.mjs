@@ -12,14 +12,18 @@ import {
   verifyPassword,
   initSchema,
   seedDemoDataIfNeeded,
-  countWords
+  countWords,
+  UPLOADS_DIR
 } from './db.mjs';
 import {
   generateIdeasForAuthor,
   expandAuthorIdea,
   coAuthorChapter,
   scanChapterContinuity,
-  convertChapterToStoryboard
+  convertChapterToStoryboard,
+  generateBookIntroduction,
+  renderDetailedPanelImage,
+  buildBookCoverSvg
 } from './ai.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -141,7 +145,26 @@ function loadWorldContext(worldId) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '16mb' }));
+  app.use('/uploads', express.static(UPLOADS_DIR));
+
+  // Upload custom image (base64 data URL -> /uploads/...)
+  app.post('/api/upload-image', requireAuth, (req, res) => {
+    try {
+      const { dataUrl = '', prefix = 'img' } = req.body || {};
+      const match = String(dataUrl).match(/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,(.+)$/i);
+      if (!match) {
+        return res.status(400).json({ error: 'Định dạng ảnh tải lên không hợp lệ.' });
+      }
+      const rawExt = match[1].toLowerCase();
+      const ext = rawExt === 'svg+xml' ? 'svg' : rawExt === 'jpeg' ? 'jpg' : rawExt;
+      const fileName = `${prefix}_${uid('f')}.${ext}`;
+      fs.writeFileSync(path.join(UPLOADS_DIR, fileName), Buffer.from(match[2], 'base64'));
+      res.json({ url: `/uploads/${fileName}` });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
   // ==================== AUTH ROUTES ====================
   app.get('/api/auth/me', (req, res) => {
@@ -239,6 +262,7 @@ async function startServer() {
       .prepare(
         `SELECT w.*, u.display_name AS author_name, u.username AS author_username,
           (SELECT COUNT(*) FROM chapters c WHERE c.world_id = w.id AND c.is_published = 1) AS chapter_count,
+          (SELECT COALESCE(SUM(c.word_count), 0) FROM chapters c WHERE c.world_id = w.id AND c.is_published = 1) AS total_words,
           (SELECT COUNT(*) FROM lore_entries l WHERE l.world_id = w.id) AS lore_count,
           (SELECT COUNT(*) FROM comic_panels p WHERE p.world_id = w.id) AS panel_count
          FROM worlds w
@@ -490,6 +514,11 @@ async function startServer() {
       subgenre = existing.subgenre,
       format_mode = existing.format_mode,
       synopsis = existing.synopsis,
+      intro_blurb = existing.intro_blurb,
+      protagonist_hook = existing.protagonist_hook,
+      author_note = existing.author_note,
+      tags = existing.tags,
+      cover_url = existing.cover_url,
       style_guide = existing.style_guide,
       art_style = existing.art_style,
       is_public = existing.is_public,
@@ -499,7 +528,7 @@ async function startServer() {
     const now = new Date().toISOString();
     db.prepare(
       `UPDATE worlds
-       SET title = ?, subtitle = ?, subgenre = ?, format_mode = ?, synopsis = ?, style_guide = ?, art_style = ?, is_public = ?, status = ?, updated_at = ?
+       SET title = ?, subtitle = ?, subgenre = ?, format_mode = ?, synopsis = ?, intro_blurb = ?, protagonist_hook = ?, author_note = ?, tags = ?, cover_url = ?, style_guide = ?, art_style = ?, is_public = ?, status = ?, updated_at = ?
        WHERE id = ?`
     ).run(
       title,
@@ -507,6 +536,11 @@ async function startServer() {
       subgenre,
       format_mode,
       synopsis,
+      intro_blurb,
+      protagonist_hook,
+      author_note,
+      tags,
+      cover_url,
       style_guide,
       art_style,
       is_public ? 1 : 0,
@@ -516,6 +550,190 @@ async function startServer() {
     );
 
     res.json({ world: db.prepare('SELECT * FROM worlds WHERE id = ?').get(existing.id) });
+  });
+
+  // Publish / Unpublish Novel onto Public Shelf + Stamp Publication
+  app.post('/api/worlds/:id/publish', requireAuth, (req, res) => {
+    const existing = db.prepare('SELECT * FROM worlds WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+    if (!existing) return res.status(404).json({ error: 'Không tìm thấy bộ truyện.' });
+
+    const { publish = true, status = existing.status || 'Đang ra', publishAllChapters = true } = req.body || {};
+    const now = new Date().toISOString();
+    let coverUrl = existing.cover_url || '';
+
+    if (publish && !coverUrl) {
+      const svg = buildBookCoverSvg({ world: existing, authorName: req.user.display_name });
+      const fileName = `cover_${existing.id}_${Date.now()}.svg`;
+      fs.writeFileSync(path.join(UPLOADS_DIR, fileName), svg, 'utf-8');
+      coverUrl = `/uploads/${fileName}`;
+    }
+
+    db.prepare(
+      `UPDATE worlds
+       SET is_public = ?, status = ?, cover_url = ?, published_at = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(publish ? 1 : 0, status, coverUrl, publish ? now : existing.published_at, now, existing.id);
+
+    if (publish && publishAllChapters) {
+      db.prepare('UPDATE chapters SET is_published = 1 WHERE world_id = ?').run(existing.id);
+    }
+
+    res.json({
+      world: db.prepare('SELECT * FROM worlds WHERE id = ?').get(existing.id)
+    });
+  });
+
+  // Export Complete Novel Volume (Ebook HTML/PDF-ready, Word .doc, Markdown .md, Plaintext .txt)
+  app.get('/api/worlds/:id/export', (req, res) => {
+    const world = db
+      .prepare(
+        `SELECT w.*, u.display_name AS author_name
+         FROM worlds w
+         JOIN users u ON u.id = w.user_id
+         WHERE w.id = ? OR w.slug = ?`
+      )
+      .get(req.params.id, req.params.id);
+    if (!world) return res.status(404).json({ error: 'Không tìm thấy bộ truyện để xuất file.' });
+
+    const authUser = getAuthUser(req);
+    const isOwner = authUser && authUser.id === world.user_id;
+    if (!world.is_public && !isOwner) {
+      return res.status(403).json({ error: 'Bộ truyện này đang ở chế độ riêng tư.' });
+    }
+
+    const chapters = db
+      .prepare(
+        `SELECT * FROM chapters
+         WHERE world_id = ? ${isOwner ? '' : 'AND is_published = 1'}
+         ORDER BY chapter_number ASC`
+      )
+      .all(world.id);
+    const tiers = db.prepare('SELECT * FROM power_tiers WHERE world_id = ? ORDER BY rank_order ASC').all(world.id);
+    const format = String(req.query.format || 'html').toLowerCase();
+    const safeSlug = world.slug || 'tieu-thuyet-huyen-gioi';
+    const blurbText = world.intro_blurb || world.synopsis || '';
+
+    if (format === 'txt') {
+      const lines = [
+        `====================================================`,
+        `${world.title.toUpperCase()}`,
+        world.subtitle ? `${world.subtitle}` : '',
+        `Tác giả: ${world.author_name} | Thể loại: ${world.subgenre} | Trạng thái: ${world.status}`,
+        `====================================================`,
+        '',
+        '【GIỚI THIỆU BỘ TRUYỆN】',
+        blurbText,
+        '',
+        ...chapters.flatMap((c) => [
+          `----------------------------------------------------`,
+          `CHƯƠNG ${c.chapter_number}: ${c.title.toUpperCase()}`,
+          `----------------------------------------------------`,
+          '',
+          c.content,
+          ''
+        ])
+      ];
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}.txt"`);
+      return res.send(lines.join('\r\n'));
+    }
+
+    if (format === 'md') {
+      const md = [
+        `# ${world.title}`,
+        world.subtitle ? `> *${world.subtitle}*` : '',
+        '',
+        `- **Tác giả:** ${world.author_name}`,
+        `- **Phân nhánh:** ${world.subgenre}`,
+        `- **Trạng thái:** ${world.status}`,
+        world.tags ? `- **Nhãn:** ${world.tags}` : '',
+        '',
+        `## Giới Thiệu Bộ Truyện`,
+        blurbText,
+        '',
+        tiers.length
+          ? `## Thang Cảnh Giới Tu Luyện\n` +
+            tiers.map((t) => `${t.rank_order}. **${t.name}** (${t.sub_stages}) — ${t.abilities}`).join('\n')
+          : '',
+        '',
+        ...chapters.map((c) => `---\n\n## Chương ${c.chapter_number}: ${c.title}\n\n${c.content}\n`)
+      ].join('\n');
+      res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}.md"`);
+      return res.send(md);
+    }
+
+    // Rich Book HTML (supports both standalone Ebook .html + Print-to-PDF and Word .doc)
+    const isDoc = format === 'doc';
+    const esc = (s = '') =>
+      String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const htmlBook = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(world.title)} — ${esc(world.author_name)}</title>
+  <style>
+    body { font-family: 'Literata', 'Times New Roman', Georgia, serif; max-width: 780px; margin: 0 auto; padding: 40px 26px; background: #faf6ec; color: #1f1c18; line-height: 1.85; }
+    .no-print { text-align: right; margin-bottom: 24px; font-family: sans-serif; }
+    .print-btn { background: #9a7428; color: #fff; border: none; padding: 10px 18px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .cover-box { text-align: center; border: 2px solid #9a7428; padding: 48px 28px; margin-bottom: 42px; background: #fffdf7; }
+    h1 { font-size: 36px; margin: 10px 0; color: #1a1610; }
+    .sub { font-style: italic; color: #7a5c1e; font-size: 19px; margin-bottom: 16px; }
+    .meta { font-family: sans-serif; font-size: 13px; color: #665e50; }
+    .section { margin-bottom: 40px; page-break-after: always; }
+    h2 { border-bottom: 1px solid #d5c7a8; padding-bottom: 8px; color: #3a2e16; }
+    p.indent { text-indent: 1.6em; margin: 0 0 1.15em; font-size: 18px; }
+    @media print { body { background: #fff; padding: 0; } .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  ${isDoc ? '' : `<div class="no-print"><button class="print-btn" onclick="window.print()">In sách / Lưu thành PDF</button></div>`}
+  <div class="cover-box section">
+    <div class="meta">${esc(world.subgenre)} · ${esc(world.status)}</div>
+    <h1>${esc(world.title)}</h1>
+    <div class="sub">${esc(world.subtitle || '')}</div>
+    <div class="meta">Tác giả: <strong>${esc(world.author_name)}</strong> · Xuất bản trên HUYỀN GIỚI</div>
+  </div>
+  <div class="section">
+    <h2>Giới Thiệu Bộ Truyện</h2>
+    ${blurbText
+      .split(/\n\s*\n/)
+      .map((p) => `<p>${esc(p)}</p>`)
+      .join('')}
+    ${
+      tiers.length
+        ? `<h3>Thang Cảnh Giới Tu Luyện</h3><ul>` +
+          tiers.map((t) => `<li><strong>Bậc ${t.rank_order} — ${esc(t.name)}:</strong> ${esc(t.abilities)}</li>`).join('') +
+          `</ul>`
+        : ''
+    }
+  </div>
+  ${chapters
+    .map(
+      (c) => `<div class="section">
+    <h2>Chương ${c.chapter_number}: ${esc(c.title)}</h2>
+    ${c.content
+      .split(/\n\s*\n/)
+      .map((p) => `<p class="indent">${esc(p)}</p>`)
+      .join('')}
+  </div>`
+    )
+    .join('')}
+</body>
+</html>`;
+
+    if (isDoc) {
+      res.setHeader('Content-Type', 'application/msword; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}.doc"`);
+      return res.send('\ufeff' + htmlBook);
+    }
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}-ebook.html"`);
+    }
+    return res.send(htmlBook);
   });
 
   // ==================== POWER TIERS (THANG CẢNH GIỚI) ====================
@@ -931,6 +1149,120 @@ async function startServer() {
       }
 
       res.json({ engineUsed: result.engineUsed, panels: savedPanels });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Generate Captivating Book Introduction / Văn Án
+  app.post('/api/ai/worlds/generate-intro', requireAuth, async (req, res) => {
+    try {
+      const { worldId } = req.body || {};
+      const worldContext = loadWorldContext(worldId);
+      if (!worldContext.world || worldContext.world.user_id !== req.user.id) {
+        return res.status(404).json({ error: 'Không tìm thấy bộ truyện.' });
+      }
+      const chapters = db
+        .prepare('SELECT chapter_number, title, summary, content FROM chapters WHERE world_id = ? ORDER BY chapter_number ASC LIMIT 6')
+        .all(worldId);
+
+      const intro = await generateBookIntroduction({
+        apiKey: req.user.ai_api_key,
+        model: req.user.ai_model,
+        worldContext,
+        chapters
+      });
+      res.json(intro);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Generate High-Detail Book Cover Artwork
+  app.post('/api/ai/worlds/generate-cover', requireAuth, async (req, res) => {
+    try {
+      const { worldId, artPreset = 'manhua-cel' } = req.body || {};
+      const worldContext = loadWorldContext(worldId);
+      const world = worldContext.world;
+      if (!world || world.user_id !== req.user.id) {
+        return res.status(404).json({ error: 'Không tìm thấy bộ truyện.' });
+      }
+
+      // Render detailed cover art (attempts AI Flux/Imagen vertical cover first, falls back to ornate gold cover SVG)
+      let coverUrl = '';
+      const rendered = await renderDetailedPanelImage({
+        apiKey: req.user.ai_api_key,
+        panel: {
+          id: `cov_${world.id}`,
+          layout_type: 'tall',
+          camera_angle: 'Epic Xuanhuan Novel Book Cover Composition',
+          scene_description: `Vertical fantasy novel cover art for "${world.title}": ${world.synopsis || world.subtitle || 'lone sword cultivator facing celestial gate'}`,
+          mood_palette: 'ink-gold'
+        },
+        worldContext,
+        artPreset,
+        uploadsDir: UPLOADS_DIR
+      });
+
+      if (rendered.source === 'detailed-xuanhuan-svg') {
+        const svg = buildBookCoverSvg({ world, authorName: req.user.display_name });
+        const fileName = `cover_${world.id}_${Date.now()}.svg`;
+        fs.writeFileSync(path.join(UPLOADS_DIR, fileName), svg, 'utf-8');
+        coverUrl = `/uploads/${fileName}`;
+      } else {
+        coverUrl = rendered.imageUrl;
+      }
+
+      db.prepare('UPDATE worlds SET cover_url = ?, updated_at = ? WHERE id = ?').run(
+        coverUrl,
+        new Date().toISOString(),
+        world.id
+      );
+      res.json({ coverUrl, source: rendered.source });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Render High-Detail Manhua Panel Artwork (Single Panel or Batch All Panels)
+  app.post('/api/ai/panels/render-image', requireAuth, async (req, res) => {
+    try {
+      const { worldId, panelId = null, artPreset = 'manhua-cel' } = req.body || {};
+      const worldContext = loadWorldContext(worldId);
+      if (!worldContext.world || worldContext.world.user_id !== req.user.id) {
+        return res.status(404).json({ error: 'Không tìm thấy thế giới.' });
+      }
+
+      const targetPanels = panelId
+        ? db.prepare('SELECT * FROM comic_panels WHERE id = ? AND world_id = ?').all(panelId, worldId)
+        : db.prepare('SELECT * FROM comic_panels WHERE world_id = ? ORDER BY panel_order ASC').all(worldId);
+
+      if (!targetPanels.length) {
+        return res.status(404).json({ error: 'Không tìm thấy khung tranh nào để vẽ.' });
+      }
+
+      const updatedPanels = [];
+      for (const p of targetPanels) {
+        const rendered = await renderDetailedPanelImage({
+          apiKey: req.user.ai_api_key,
+          panel: p,
+          worldContext,
+          artPreset,
+          uploadsDir: UPLOADS_DIR
+        });
+        db.prepare(
+          `UPDATE comic_panels
+           SET image_url = ?, image_prompt = ?, art_preset = ?, detail_level = 'ultra'
+           WHERE id = ?`
+        ).run(rendered.imageUrl, rendered.imagePrompt, artPreset, p.id);
+
+        updatedPanels.push({
+          ...db.prepare('SELECT * FROM comic_panels WHERE id = ?').get(p.id),
+          render_source: rendered.source
+        });
+      }
+
+      res.json({ panels: updatedPanels });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

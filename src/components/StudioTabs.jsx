@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   Save,
@@ -12,10 +12,15 @@ import {
   Layers,
   BookmarkPlus,
   Loader2,
-  Lock
+  Lock,
+  Volume2,
+  Palette,
+  Upload,
+  Globe
 } from 'lucide-react';
 import { apiFetch, LORE_CATEGORIES, getLoreCategoryLabel } from '../lib/api';
 import { ManhuaPanelCard } from './ManhuaPanelArt';
+import { AudioNarratorBar } from './AudioNarratorBar';
 
 // ==================== 1. CHAPTER EDITOR & AI CO-AUTHOR ====================
 export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWorld, onJumpToTab, notify }) {
@@ -23,7 +28,9 @@ export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWo
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
   const [content, setContent] = useState('');
+  const [isPublished, setIsPublished] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [showAudioPreview, setShowAudioPreview] = useState(false);
 
   // Co-author & Continuity Scanner
   const [aiInstruction, setAiInstruction] = useState('');
@@ -49,6 +56,7 @@ export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWo
       setTitle(ch.title || '');
       setSummary(ch.summary || '');
       setContent(ch.content || '');
+      setIsPublished(Boolean(ch.is_published));
       setPendingContinuation('');
       try {
         setContinuityNotes(JSON.parse(ch.continuity_notes_json || '[]'));
@@ -78,16 +86,18 @@ export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWo
     }
   }
 
-  async function handleSaveChapter() {
+  async function handleSaveChapter(overridePublished = null) {
     if (!selectedId) return;
     setSaving(true);
+    const pubState = overridePublished !== null ? overridePublished : isPublished;
     try {
       await apiFetch(`/api/chapters/${selectedId}`, {
         method: 'PUT',
-        body: { title, summary, content }
+        body: { title, summary, content, is_published: pubState }
       });
+      setIsPublished(pubState);
       await onRefreshWorld();
-      notify('Đã lưu bản thảo chương lên máy chủ!');
+      notify(pubState ? 'Đã lưu & xuất bản chương lên kệ!' : 'Đã lưu chương ở chế độ Bản nháp!');
     } catch (err) {
       notify(err.message, 'error');
     } finally {
@@ -230,7 +240,7 @@ export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWo
             >
               <div style={{ overflow: 'hidden' }}>
                 <div style={{ fontSize: '0.75rem', color: 'var(--gold-primary)', fontWeight: 600 }}>
-                  Chương {ch.chapter_number} · {ch.word_count} chữ
+                  Chương {ch.chapter_number} · {ch.word_count} chữ {!ch.is_published ? '· [Nháp]' : ''}
                 </div>
                 <div style={{ fontSize: '0.86rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {ch.title}
@@ -264,16 +274,38 @@ export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWo
         {selectedId ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <span className="badge badge-gold">{wordCount} chữ · Đang soạn thảo</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className="badge badge-gold">{wordCount} chữ</span>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isPublished ? 'btn-ai' : ''}`}
+                  onClick={() => handleSaveChapter(!isPublished)}
+                  title="Đổi trạng thái Xuất bản / Bản nháp của chương này"
+                >
+                  <Globe size={13} /> {isPublished ? 'Đã xuất bản' : 'Đang để Nháp'}
+                </button>
+              </div>
+
               <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${showAudioPreview ? 'btn-ai' : ''}`}
+                  onClick={() => setShowAudioPreview((v) => !v)}
+                >
+                  <Volume2 size={14} /> Nghe Giọng Đọc
+                </button>
                 <button className="btn btn-sm" onClick={handleConvertCurrentToManhua} disabled={aiLoading}>
                   <Film size={14} /> Chuyển Sang Manhua
                 </button>
-                <button className="btn btn-gold btn-sm" onClick={handleSaveChapter} disabled={saving}>
+                <button className="btn btn-gold btn-sm" onClick={() => handleSaveChapter()} disabled={saving}>
                   <Save size={14} /> {saving ? 'Đang lưu...' : 'Lưu Chương'}
                 </button>
               </div>
             </div>
+
+            {showAudioPreview && (
+              <AudioNarratorBar title={title} text={content} />
+            )}
 
             <input
               className="input serif-heading"
@@ -352,7 +384,12 @@ export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWo
             onChange={(e) => setAiInstruction(e.target.value)}
           />
           <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', justifyContent: 'space-between' }}>
-            <select className="select" style={{ width: 'auto', padding: '0.38rem 0.6rem', fontSize: '0.82rem' }} value={lengthMode} onChange={(e) => setLengthMode(e.target.value)}>
+            <select
+              className="select"
+              style={{ width: 'auto', padding: '0.38rem 0.6rem', fontSize: '0.82rem' }}
+              value={lengthMode}
+              onChange={(e) => setLengthMode(e.target.value)}
+            >
               <option value="ngắn">Đoạn ngắn</option>
               <option value="vừa">Đoạn vừa</option>
               <option value="dài">Đoạn dài</option>
@@ -410,7 +447,17 @@ export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWo
                 Lore Inbox — Thực thể mới phát hiện:
               </div>
               {loreInbox.map((item, i) => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6, fontSize: '0.82rem' }}>
+                <div
+                  key={i}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 6,
+                    marginBottom: 6,
+                    fontSize: '0.82rem'
+                  }}
+                >
                   <span>
                     <strong>{item.name}</strong> ({getLoreCategoryLabel(item.category)})
                   </span>
@@ -431,18 +478,15 @@ export function ChapterEditorTab({ world, chapters = [], lores = [], onRefreshWo
 export function LoreAndRealmTab({ world, tiers = [], lores = [], onRefreshWorld, notify }) {
   const [filterCat, setFilterCat] = useState('all');
 
-  // New Tier Form
   const [tierName, setTierName] = useState('');
   const [tierLifespan, setTierLifespan] = useState('800 năm');
   const [tierAbilities, setTierAbilities] = useState('');
 
-  // New Lore Form
   const [loreCat, setLoreCat] = useState('character');
   const [loreName, setLoreName] = useState('');
   const [lorePower, setLorePower] = useState('');
   const [loreUnlock, setLoreUnlock] = useState(1);
   const [loreSummary, setLoreSummary] = useState('');
-  const [loreDetails, setLoreDetails] = useState('');
 
   async function handleAddTier(e) {
     e.preventDefault();
@@ -479,14 +523,12 @@ export function LoreAndRealmTab({ world, tiers = [], lores = [], onRefreshWorld,
           name: loreName,
           power_tier_name: lorePower,
           unlock_chapter: Number(loreUnlock) || 1,
-          summary: loreSummary,
-          details: loreDetails
+          summary: loreSummary
         }
       });
       setLoreName('');
       setLorePower('');
       setLoreSummary('');
-      setLoreDetails('');
       await onRefreshWorld();
       notify('Đã ghi nhận mục mới vào Từ Điển Vạn Giới!');
     } catch (err) {
@@ -498,7 +540,6 @@ export function LoreAndRealmTab({ world, tiers = [], lores = [], onRefreshWorld,
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
-      {/* Cultivation Ladder */}
       <div className="grid-2">
         <div className="card">
           <h3 style={{ fontSize: '1.4rem', marginBottom: '0.8rem', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -540,7 +581,6 @@ export function LoreAndRealmTab({ world, tiers = [], lores = [], onRefreshWorld,
           </div>
         </div>
 
-        {/* Add Realm + Add Lore Forms */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <form className="card" onSubmit={handleAddTier}>
             <h4 style={{ fontSize: '1.2rem', marginBottom: '0.65rem' }}>Thêm Bậc Cảnh Giới Mới</h4>
@@ -610,7 +650,7 @@ export function LoreAndRealmTab({ world, tiers = [], lores = [], onRefreshWorld,
             <textarea
               className="textarea"
               style={{ minHeight: 68, marginBottom: '0.6rem' }}
-              placeholder="Mô tả cốt lõi, ngoại hình (để đồng bộ vẽ Manhua) hoặc điều kiện cấm chế..."
+              placeholder="Mô tả cốt lõi, ngoại hình trang phục/vũ khí (để đồng bộ vẽ Manhua chi tiết)..."
               value={loreSummary}
               onChange={(e) => setLoreSummary(e.target.value)}
             />
@@ -621,7 +661,6 @@ export function LoreAndRealmTab({ world, tiers = [], lores = [], onRefreshWorld,
         </div>
       </div>
 
-      {/* Lore Entries Grid */}
       <div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: '0.9rem' }}>
           <h3 style={{ fontSize: '1.45rem' }}>Từ Điển Lorebook ({filteredLores.length})</h3>
@@ -680,14 +719,18 @@ export function LoreAndRealmTab({ world, tiers = [], lores = [], onRefreshWorld,
   );
 }
 
-// ==================== 3. MANHUA STORYBOARD STUDIO ====================
+// ==================== 3. HIGH-DETAIL MANHUA STORYBOARD STUDIO ====================
 export function ManhuaStoryboardTab({ world, chapters = [], panels = [], onRefreshWorld, notify }) {
   const [viewMode, setViewMode] = useState('director'); // 'director' | 'webtoon'
   const [sourceChapterId, setSourceChapterId] = useState(chapters[0]?.id || '');
   const [panelCount, setPanelCount] = useState(4);
+  const [artPreset, setArtPreset] = useState('manhua-cel');
   const [converting, setConverting] = useState(false);
+  const [renderingId, setRenderingId] = useState(null); // 'all' or panel.id
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({});
+  const uploadTargetIdRef = useRef(null);
+  const filePickerRef = useRef(null);
 
   async function handleAiConvert() {
     const ch = chapters.find((c) => c.id === sourceChapterId) || chapters[0];
@@ -717,6 +760,62 @@ export function ManhuaStoryboardTab({ world, chapters = [], panels = [], onRefre
     }
   }
 
+  async function handleRenderPanelArtwork(panelId = null) {
+    setRenderingId(panelId || 'all');
+    try {
+      const res = await apiFetch('/api/ai/panels/render-image', {
+        method: 'POST',
+        body: {
+          worldId: world.id,
+          panelId,
+          artPreset
+        }
+      });
+      await onRefreshWorld();
+      const count = res.panels?.length || 1;
+      notify(
+        panelId
+          ? 'Đã vẽ xong ảnh Manhua chi tiết cao cho khung tranh!'
+          : `Đã vẽ xong trọn bộ ${count} khung tranh Manhua chi tiết cao!`
+      );
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setRenderingId(null);
+    }
+  }
+
+  function triggerUploadForPanel(panelId) {
+    uploadTargetIdRef.current = panelId;
+    filePickerRef.current?.click();
+  }
+
+  function handlePanelFileSelected(e) {
+    const file = e.target.files?.[0];
+    const targetId = uploadTargetIdRef.current;
+    if (!file || !targetId) return;
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const up = await apiFetch('/api/upload-image', {
+          method: 'POST',
+          body: { dataUrl: reader.result, prefix: 'panel' }
+        });
+        await apiFetch(`/api/panels/${targetId}`, {
+          method: 'PUT',
+          body: { image_url: up.url }
+        });
+        await onRefreshWorld();
+        notify('Đã cập nhật ảnh riêng cho khung tranh!');
+      } catch (err) {
+        notify(err.message, 'error');
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
   async function handleAddBlankPanel() {
     try {
       await apiFetch(`/api/worlds/${world.id}/panels`, {
@@ -725,7 +824,7 @@ export function ManhuaStoryboardTab({ world, chapters = [], panels = [], onRefre
           chapter_id: sourceChapterId || null,
           layout_type: 'wide',
           camera_angle: 'Góc thấp ngưỡng vọng (Heroic Low Angle)',
-          scene_description: 'Kiếm khí bùng nổ giữa màn sương đêm, tà áo phần phật ngược gió.',
+          scene_description: 'Kiếm khí bùng nổ giữa màn sương đêm, tà áo phần phật ngược gió, trận pháp thái cổ rực sáng.',
           dialogue: '"Một kiếm này, trảm đứt ân oán!"',
           sfx: 'KENG——!!',
           mood_palette: 'ink-gold',
@@ -753,7 +852,7 @@ export function ManhuaStoryboardTab({ world, chapters = [], panels = [], onRefre
       });
       setEditingId(null);
       await onRefreshWorld();
-      notify('Đã cập nhật khung tranh Manhua!');
+      notify('Đã cập nhật kịch bản khung tranh Manhua!');
     } catch (err) {
       notify(err.message, 'error');
     }
@@ -761,55 +860,98 @@ export function ManhuaStoryboardTab({ world, chapters = [], panels = [], onRefre
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.35rem' }}>
+      <input
+        ref={filePickerRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={handlePanelFileSelected}
+      />
+
       {/* Top Toolbar */}
-      <div className="card-ai" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>Chuyển Chương → Manhua:</span>
-          <select
-            className="select"
-            style={{ width: 'auto', minWidth: 210 }}
-            value={sourceChapterId}
-            onChange={(e) => setSourceChapterId(e.target.value)}
-          >
-            {chapters.map((c) => (
-              <option key={c.id} value={c.id}>
-                Chương {c.chapter_number}: {c.title}
-              </option>
-            ))}
-          </select>
-          <select
-            className="select"
-            style={{ width: 'auto' }}
-            value={panelCount}
-            onChange={(e) => setPanelCount(Number(e.target.value))}
-          >
-            {[3, 4, 5, 6].map((n) => (
-              <option key={n} value={n}>
-                {n} khung tranh
-              </option>
-            ))}
-          </select>
-          <button className="btn btn-gold btn-sm" onClick={handleAiConvert} disabled={converting}>
-            {converting ? <Loader2 size={14} /> : <Sparkles size={14} />}
-            {converting ? 'Đang dựng phân cảnh...' : 'AI Dựng Storyboard'}
-          </button>
-          <button className="btn btn-sm" onClick={handleAddBlankPanel}>
-            <Plus size={14} /> Thêm Khung Lẻ
-          </button>
+      <div className="card-ai" style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>Nguồn chương:</span>
+            <select
+              className="select"
+              style={{ width: 'auto', minWidth: 200, padding: '0.4rem 0.65rem', fontSize: '0.84rem' }}
+              value={sourceChapterId}
+              onChange={(e) => setSourceChapterId(e.target.value)}
+            >
+              {chapters.map((c) => (
+                <option key={c.id} value={c.id}>
+                  Chương {c.chapter_number}: {c.title}
+                </option>
+              ))}
+            </select>
+            <select
+              className="select"
+              style={{ width: 'auto', padding: '0.4rem 0.65rem', fontSize: '0.84rem' }}
+              value={panelCount}
+              onChange={(e) => setPanelCount(Number(e.target.value))}
+            >
+              {[3, 4, 5, 6].map((n) => (
+                <option key={n} value={n}>
+                  {n} khung tranh
+                </option>
+              ))}
+            </select>
+            <button className="btn btn-gold btn-sm" onClick={handleAiConvert} disabled={converting}>
+              {converting ? <Loader2 size={14} /> : <Sparkles size={14} />}
+              {converting ? 'Đang tách khung...' : '1. AI Tách Phân Cảnh'}
+            </button>
+            <button className="btn btn-sm" onClick={handleAddBlankPanel}>
+              <Plus size={14} /> Thêm Khung
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.4rem' }}>
+            <button
+              className={`btn btn-sm ${viewMode === 'director' ? 'btn-gold' : ''}`}
+              onClick={() => setViewMode('director')}
+            >
+              <Edit3 size={14} /> Bàn Đạo Diễn ({panels.length})
+            </button>
+            <button
+              className={`btn btn-sm ${viewMode === 'webtoon' ? 'btn-gold' : ''}`}
+              onClick={() => setViewMode('webtoon')}
+            >
+              <Eye size={14} /> Xem Cuộn Webtoon
+            </button>
+          </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.4rem' }}>
+        {/* Row 2: High-Detail Art Style & Batch Render */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', paddingTop: '0.65rem', borderTop: '1px solid var(--border-line)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.83rem', color: 'var(--gold-primary)', fontWeight: 600 }}>
+              <Palette size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              Nét vẽ chi tiết Manhua:
+            </span>
+            <select
+              className="select"
+              style={{ width: 'auto', padding: '0.35rem 0.65rem', fontSize: '0.83rem' }}
+              value={artPreset}
+              onChange={(e) => setArtPreset(e.target.value)}
+            >
+              <option value="manhua-cel">Manhua Màu Chi Tiết Cao (Webtoon 8K)</option>
+              <option value="ink-wash-gold">Thủy Mặc Kim Sắc Cổ Phong</option>
+              <option value="cinematic-cg">Tiên Hiệp 3D CG Điện Ảnh</option>
+              <option value="dark-crimson">Ám Hắc Huyết Chiến Sắc Nét</option>
+            </select>
+          </div>
+
           <button
-            className={`btn btn-sm ${viewMode === 'director' ? 'btn-gold' : ''}`}
-            onClick={() => setViewMode('director')}
+            type="button"
+            className="btn btn-ai btn-sm"
+            disabled={renderingId !== null || panels.length === 0}
+            onClick={() => handleRenderPanelArtwork(null)}
           >
-            <Edit3 size={14} /> Bàn Đạo Diễn ({panels.length})
-          </button>
-          <button
-            className={`btn btn-sm ${viewMode === 'webtoon' ? 'btn-gold' : ''}`}
-            onClick={() => setViewMode('webtoon')}
-          >
-            <Eye size={14} /> Xem Cuộn Webtoon
+            {renderingId === 'all' ? <Loader2 size={14} /> : <Palette size={14} />}
+            {renderingId === 'all'
+              ? 'Đang vẽ chi tiết từng khung (vui lòng đợi 10-20s)...'
+              : `2. AI Vẽ Ảnh Chi Tiết Toàn Bộ (${panels.length} khung)`}
           </button>
         </div>
       </div>
@@ -860,7 +1002,7 @@ export function ManhuaStoryboardTab({ world, chapters = [], panels = [], onRefre
                   <textarea
                     className="textarea"
                     style={{ minHeight: 62 }}
-                    placeholder="Mô tả hành động & bối cảnh khung tranh..."
+                    placeholder="Mô tả chi tiết trang phục, kiếm khí, bối cảnh để AI vẽ chuẩn..."
                     value={editForm.scene_description || ''}
                     onChange={(e) => setEditForm({ ...editForm, scene_description: e.target.value })}
                   />
@@ -880,7 +1022,7 @@ export function ManhuaStoryboardTab({ world, chapters = [], panels = [], onRefre
                   </div>
                   <input
                     className="input"
-                    placeholder="URL ảnh minh họa riêng (để trống sẽ dùng tranh Thủy Mặc Kim Sắc tự động)"
+                    placeholder="URL ảnh minh họa riêng (hoặc dùng nút Vẽ Ảnh Chi Tiết)"
                     value={editForm.image_url || ''}
                     onChange={(e) => setEditForm({ ...editForm, image_url: e.target.value })}
                   />
@@ -894,19 +1036,40 @@ export function ManhuaStoryboardTab({ world, chapters = [], panels = [], onRefre
                   </div>
                 </div>
               ) : (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(p.image_prompt || '');
-                      notify('Đã sao chép AI Image Prompt của khung tranh!');
-                    }}
-                  >
-                    <Copy size={13} /> Copy Prompt Vẽ Ảnh
-                  </button>
-                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-ai btn-sm"
+                      disabled={renderingId !== null}
+                      onClick={() => handleRenderPanelArtwork(p.id)}
+                    >
+                      {renderingId === p.id ? <Loader2 size={13} /> : <Palette size={13} />}
+                      {renderingId === p.id ? 'Đang vẽ...' : 'Vẽ Ảnh Chi Tiết'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => triggerUploadForPanel(p.id)}
+                      title="Tải ảnh từ máy tính"
+                    >
+                      <Upload size={13} /> Tải Ảnh
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.35rem' }}>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(p.image_prompt || '');
+                        notify('Đã sao chép Prompt vẽ ảnh chi tiết!');
+                      }}
+                      title="Copy Prompt vẽ ảnh"
+                    >
+                      <Copy size={13} />
+                    </button>
                     <button className="btn btn-sm" onClick={() => startEdit(p)}>
-                      <Edit3 size={13} /> Sửa Khung
+                      <Edit3 size={13} /> Sửa
                     </button>
                     <button
                       className="btn btn-ghost btn-sm"

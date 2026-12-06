@@ -5,9 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '..', 'data');
+export const DATA_DIR = path.resolve(__dirname, '..', 'data');
+export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
 const DB_PATH = path.join(DATA_DIR, 'huyengioi.sqlite');
@@ -145,11 +149,35 @@ export function initSchema() {
       image_prompt TEXT DEFAULT '',
       image_url TEXT DEFAULT '',
       mood_palette TEXT DEFAULT 'ink-gold',
+      detail_level TEXT DEFAULT 'ultra',
+      art_preset TEXT DEFAULT 'manhua-cel',
       created_at TEXT NOT NULL,
       FOREIGN KEY (world_id) REFERENCES worlds(id) ON DELETE CASCADE,
       FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
     );
   `);
+
+  // Safe schema migrations for existing SQLite databases
+  const worldCols = new Set(db.prepare("PRAGMA table_info('worlds')").all().map((c) => c.name));
+  const addWorldCol = (col, def) => {
+    if (!worldCols.has(col)) {
+      db.exec(`ALTER TABLE worlds ADD COLUMN ${col} ${def}`);
+    }
+  };
+  addWorldCol('cover_url', "TEXT DEFAULT ''");
+  addWorldCol('tags', "TEXT DEFAULT 'Đông Phương Huyền Huyễn,Kiếm Đạo,Phàm Nhân Lưu,Manhua'");
+  addWorldCol('intro_blurb', "TEXT DEFAULT ''");
+  addWorldCol('protagonist_hook', "TEXT DEFAULT ''");
+  addWorldCol('author_note', "TEXT DEFAULT ''");
+  addWorldCol('published_at', "TEXT DEFAULT ''");
+
+  const panelCols = new Set(db.prepare("PRAGMA table_info('comic_panels')").all().map((c) => c.name));
+  if (!panelCols.has('detail_level')) {
+    db.exec("ALTER TABLE comic_panels ADD COLUMN detail_level TEXT DEFAULT 'ultra'");
+  }
+  if (!panelCols.has('art_preset')) {
+    db.exec("ALTER TABLE comic_panels ADD COLUMN art_preset TEXT DEFAULT 'manhua-cel'");
+  }
 }
 
 export function countWords(text = '') {
@@ -157,8 +185,41 @@ export function countWords(text = '') {
 }
 
 export function seedDemoDataIfNeeded() {
+  const defaultIntroBlurb = `【VĂN ÁN GIỚI THIỆU】
+Chín vạn năm trước, Thiên Lộ đứt gãy, chư thần chôn vùi dưới chín tòa Kiếm Mộ lạnh lẽo.
+Chín vạn năm sau, tại Thanh Vân Kiếm Tông suy tàn nơi Nam Hoang, thiếu niên tạp dịch Lục Trầm mang trong mình Cửu Tuyệt Đoạn Mạch — kẻ bị xem là phế nhân không thể giữ nổi một tia linh khí quá ba canh giờ.
+
+Thế nhưng không một ai biết, đêm tháng Chạp quét tuyết bên bờ Hàn Đàm, một giọt máu của hắn rơi xuống mặt nước đen ngòm đã đánh thức mảnh Vẫn Thiết Cổ Kiếm ngủ say từ kỷ nguyên Thái Cổ!
+
+Người đời tu kiếm cầu trường sinh, Lục Trầm nuốt kiếm sát rèn nhục thân.
+Dưới Kim Đan cấm ngự không? Hắn đạp nát bậc đá trảm thiên kiêu!
+Thượng Giới đóng cổng thu hoạch chúng sinh? Hắn mượn vạn thanh tàn kiếm dưới mồ, một nhát chém toạc Nam Thiên Môn!
+
+"Nếu thiên đạo đã xem vạn vật làm cỏ rác... vậy ta lấy mảnh sắt gãy này, viết lại quy tắc Cửu Châu!"`;
+
+  const defaultProtagonistHook =
+    'Lục Trầm (Cửu Tuyệt Đoạn Mạch · Sát phạt quyết đoán, ẩn nhẫn cực sâu) × Vẫn Thiết Cổ Kiếm (Thôn phệ vạn kiếm chi khí, mở Thái Hư Thôn Kiếm Quyết)';
+  const defaultAuthorNote =
+    'Lịch ra chương: Đều đặn mỗi ngày · Thế giới thiết lập chặt chẽ theo Thang Cảnh Giới 5 đại bậc, có bản chuyển thể Manhua song song từng chương.';
+
   const existing = db.prepare('SELECT id FROM users WHERE username = ?').get('macdinh');
-  if (existing) return;
+  if (existing) {
+    const demoW = db.prepare('SELECT id, intro_blurb FROM worlds WHERE id = ?').get('wld_thai_hu_kiem_vuc');
+    if (demoW && !demoW.intro_blurb) {
+      db.prepare(
+        `UPDATE worlds
+         SET intro_blurb = ?, protagonist_hook = ?, author_note = ?, tags = ?, published_at = COALESCE(NULLIF(published_at, ''), updated_at)
+         WHERE id = ?`
+      ).run(
+        defaultIntroBlurb,
+        defaultProtagonistHook,
+        defaultAuthorNote,
+        'Đông Phương Huyền Huyễn,Kiếm Đạo,Phàm Nhân Nghịch Thiên,Cổ Phong,Manhua',
+        demoW.id
+      );
+    }
+    return;
+  }
 
   const now = new Date().toISOString();
   const userId = 'usr_demo_macdinh';
@@ -178,8 +239,8 @@ export function seedDemoDataIfNeeded() {
   );
 
   db.prepare(`
-    INSERT INTO worlds (id, user_id, slug, title, subtitle, subgenre, format_mode, synopsis, style_guide, art_style, is_public, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'Đang ra', ?, ?)
+    INSERT INTO worlds (id, user_id, slug, title, subtitle, subgenre, format_mode, synopsis, intro_blurb, protagonist_hook, author_note, tags, published_at, style_guide, art_style, is_public, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'Đang ra', ?, ?)
   `).run(
     worldId,
     userId,
@@ -189,6 +250,11 @@ export function seedDemoDataIfNeeded() {
     'Đông Phương Huyền Huyễn',
     'hybrid',
     'Giữa Cửu Châu mênh mông nơi linh mạch khô cạn sau Trận Chiến Đứt Thiên Lộ, thiếu niên phế mạch Lục Trầm vô tình nhặt được mảnh Vẫn Thiết Cổ Kiếm dưới đáy Hàn Đàm. Mỗi lần kiếm ngân vang là một lần nuốt chửng tà sát, mở ra bí mật kinh hoàng về Chín Tòa Kiếm Mộ trấn áp chư thần.',
+    defaultIntroBlurb,
+    defaultProtagonistHook,
+    defaultAuthorNote,
+    'Đông Phương Huyền Huyễn,Kiếm Đạo,Phàm Nhân Nghịch Thiên,Cổ Phong,Manhua',
+    now,
     'Văn phong cổ phong trầm hùng, giàu hình ảnh thủy mặc (sương lạnh, ráng chiều, tiếng kiếm ngân). Không lạm dụng từ hiện đại; tuân thủ nghiêm ngặt giới hạn cảnh giới: dưới Kim Đan không thể ngự không phi hành lâu quá ba nhịp thở.',
     'Thủy mặc kim sắc Manhua (Đường nét sắc bén, ánh kim kiếm khí trên nền mực đêm)',
     now,
